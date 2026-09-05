@@ -1,6 +1,8 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+
 plugins {
     alias(libs.plugins.kotlin.multiplatform)
-    alias(libs.plugins.android.library)
+    alias(libs.plugins.android.kotlin.multiplatform.library)
     alias(libs.plugins.maven.publish)
 }
 
@@ -8,11 +10,15 @@ group = "com.gorunjinian"
 version = "1.0.5"
 
 kotlin {
-    androidTarget {
-        compilations.all {
-            kotlinOptions {
-                jvmTarget = "11"
-            }
+    android {
+        namespace = "com.gorunjinian.bcur"
+        compileSdk = 37
+        minSdk = 24
+
+        withHostTest {}
+
+        compilerOptions {
+            jvmTarget.set(JvmTarget.JVM_11)
         }
     }
     jvm()
@@ -21,42 +27,28 @@ kotlin {
     iosX64()
     iosArm64()
     iosSimulatorArm64()
-    macosX64()
     macosArm64()
     watchosArm64()
     watchosSimulatorArm64()
-    watchosX64()
 
     sourceSets {
-        val commonMain by getting {
-            dependencies {
-                // Pure Kotlin - no external dependencies
-            }
+        commonTest.dependencies {
+            implementation(kotlin("test"))
         }
-        val commonTest by getting {
-            dependencies {
-                implementation(kotlin("test"))
-            }
-        }
-        val jvmMain by getting
-        val jvmTest by getting
-        val androidMain by getting
-    }
-}
-
-android {
-    namespace = "com.gorunjinian.bcur"
-    compileSdk = 35
-    defaultConfig {
-        minSdk = 24
-    }
-    compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
     }
 }
 
 mavenPublishing {
+    publishToMavenCentral()
+
+    // Sign only where a key is actually available. CI supplies one via
+    // ORG_GRADLE_PROJECT_signingInMemoryKey; locally there is none, which keeps
+    // publishToMavenLocal working without any GPG config on the machine. Maven
+    // Local does not need signatures — only the Central bundle does.
+    if (providers.gradleProperty("signingInMemoryKey").isPresent) {
+        signAllPublications()
+    }
+
     coordinates("com.gorunjinian", "bcur-kotlin", version.toString())
 
     pom {

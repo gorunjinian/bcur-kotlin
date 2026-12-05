@@ -224,6 +224,13 @@ Decodes single and multi-part UR strings. Supports streaming reception of animat
 import com.gorunjinian.bcur.URDecoder
 ```
 
+#### Constructors
+
+| Constructor | Description |
+|-------------|-------------|
+| `URDecoder()` | Accepts multi-part URs of up to `FountainDecoder.DEFAULT_MAX_PART_COUNT` (10,000) fragments |
+| `URDecoder(maxPartCount: Int)` | Accepts up to `maxPartCount` fragments. `receivePart` returns false for a part declaring more, before anything is allocated for it |
+
 #### Properties
 
 | Property                  | Type          | Description |
@@ -385,6 +392,13 @@ Reassembles messages from fountain-coded parts. Handles both pure and mixed (XOR
 import com.gorunjinian.bcur.fountain.FountainDecoder
 ```
 
+#### Constructors
+
+| Constructor | Description |
+|-------------|-------------|
+| `FountainDecoder()` | Accepts up to `DEFAULT_MAX_PART_COUNT` (10,000) fragments |
+| `FountainDecoder(maxPartCount: Int)` | Accepts up to `maxPartCount` fragments. The first part sizes the decoder, so one declaring more is refused (`receivePart` returns false) |
+
 #### Properties
 
 | Property                   | Type         | Description |
@@ -492,7 +506,9 @@ val value = map.get(3)  // Returns CborItem? for key 3
 // Encode any CborItem to bytes
 val encoded: ByteArray = item.encode()
 
-// Decode bytes back to a CborItem
+// Decode bytes back to a CborItem. Arrays and maps nested more than
+// CborItem.MAX_NESTING_DEPTH (128) levels deep are refused with an
+// IllegalArgumentException, so untrusted input can't overflow the stack.
 val decoded: CborItem = CborItem.decode(encoded)
 
 // Round-trip example
@@ -1584,7 +1600,9 @@ try {
     val item = CborItem.decode(bytes)
     val hdKey = CryptoHDKey.fromCbor(item)
 } catch (e: IllegalArgumentException) {
-    // Malformed CBOR data
+    // Malformed CBOR data, or nesting deeper than CborItem.MAX_NESTING_DEPTH
+} catch (e: IndexOutOfBoundsException) {
+    // CBOR data that ends early
 } catch (e: IllegalStateException) {
     // Missing required fields (e.g., "Key data is null")
 } catch (e: ClassCastException) {

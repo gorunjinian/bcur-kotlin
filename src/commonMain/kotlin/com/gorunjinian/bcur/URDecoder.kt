@@ -11,9 +11,15 @@ import com.gorunjinian.bcur.fountain.FountainEncoder
  * - Multi-part UR decoding via [receivePart] (streaming, fountain-coded)
  *
  * Ported from https://github.com/sparrowwallet/hummingbird
+ *
+ * @param maxPartCount the most fragments a multi-part UR may declare; a part declaring more is not
+ *   accepted. See [FountainDecoder].
  */
-class URDecoder {
-    private val fountainDecoder = FountainDecoder()
+class URDecoder(maxPartCount: Int) {
+    /** A decoder that accepts up to [FountainDecoder.DEFAULT_MAX_PART_COUNT] fragments. */
+    constructor() : this(FountainDecoder.DEFAULT_MAX_PART_COUNT)
+
+    private val fountainDecoder = FountainDecoder(maxPartCount)
     private var expectedType: String? = null
 
     var result: Result? = null

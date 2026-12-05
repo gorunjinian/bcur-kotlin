@@ -93,7 +93,7 @@ sealed class CborItem {
         /** Look up a value by integer key (linear scan). */
         fun get(key: Int): CborItem? {
             val target = key.toULong()
-            for ((k, v) in entries) {
+            for ([k, v] in entries) {
                 if (k is UInt && k.value == target) return v
             }
             return null
@@ -101,7 +101,7 @@ sealed class CborItem {
 
         /** Look up a value by ULong key. */
         fun get(key: ULong): CborItem? {
-            for ((k, v) in entries) {
+            for ([k, v] in entries) {
                 if (k is UInt && k.value == key) return v
             }
             return null
@@ -161,7 +161,7 @@ sealed class CborItem {
             }
             is Map -> {
                 encodeHead(out, MAJOR_MAP, entries.size.toULong())
-                for ((k, v) in entries) {
+                for ([k, v] in entries) {
                     k.encodeTo(out)
                     v.encodeTo(out)
                 }
@@ -184,14 +184,30 @@ sealed class CborItem {
         private const val MAJOR_TAG: Int = 6     // 110
         private const val MAJOR_SIMPLE: Int = 7  // 111
 
+        /**
+         * How many arrays and maps an item may sit inside. The decoder recurses once per level, and
+         * one byte opens a level, so an animated UR can nest deep enough to overflow the stack;
+         * deeper input is refused instead. The BCR registry types nest under ten levels deep.
+         */
+        const val MAX_NESTING_DEPTH = 128
+
         /** Decode a single CBOR item from bytes. */
         fun decode(data: ByteArray): CborItem {
-            val (item, _) = decodeItem(data, 0)
+            val [item, _] = decodeItem(data, 0)
             return item
         }
 
-        /** Decode a CBOR item starting at [offset], returning (item, nextOffset). */
-        fun decodeItem(data: ByteArray, offset: Int): Pair<CborItem, Int> {
+        /**
+         * Decode a CBOR item starting at [offset], returning (item, nextOffset).
+         *
+         * @throws IllegalArgumentException when arrays and maps nest more than [MAX_NESTING_DEPTH]
+         *   levels deep. Other malformed input throws [IllegalArgumentException], or
+         *   [IndexOutOfBoundsException] when it ends early.
+         */
+        fun decodeItem(data: ByteArray, offset: Int): Pair<CborItem, Int> = decodeItem(data, offset, depth = 0)
+
+        private fun decodeItem(data: ByteArray, offset: Int, depth: Int): Pair<CborItem, Int> {
+            require(depth <= MAX_NESTING_DEPTH) { "CBOR nested more than $MAX_NESTING_DEPTH levels deep at offset $offset" }
             // Collect tags
             val collectedTags = mutableListOf<ULong>()
             var pos = offset
@@ -200,57 +216,57 @@ sealed class CborItem {
                 val initial = data[pos].toInt() and 0xFF
                 val majorType = initial ushr 5
                 if (majorType != MAJOR_TAG) break
-                val (tagValue, nextPos) = decodeArgument(data, pos)
+                val [tagValue, nextPos] = decodeArgument(data, pos)
                 collectedTags.add(tagValue)
                 pos = nextPos
             }
 
-            val (item, nextPos) = decodeNonTagItem(data, pos)
+            val [item, nextPos] = decodeNonTagItem(data, pos, depth)
             item.tags.addAll(collectedTags)
             return item to nextPos
         }
 
-        private fun decodeNonTagItem(data: ByteArray, offset: Int): Pair<CborItem, Int> {
+        private fun decodeNonTagItem(data: ByteArray, offset: Int, depth: Int): Pair<CborItem, Int> {
             val initial = data[offset].toInt() and 0xFF
             return when (val majorType = initial ushr 5) {
                 MAJOR_UINT -> {
-                    val (value, next) = decodeArgument(data, offset)
+                    val [value, next] = decodeArgument(data, offset)
                     UInt(value) to next
                 }
                 MAJOR_NINT -> {
-                    val (value, next) = decodeArgument(data, offset)
+                    val [value, next] = decodeArgument(data, offset)
                     NInt(value) to next
                 }
                 MAJOR_BYTES -> {
-                    val (length, dataStart) = decodeArgument(data, offset)
+                    val [length, dataStart] = decodeArgument(data, offset)
                     val len = length.toInt()
                     val bytes = data.copyOfRange(dataStart, dataStart + len)
                     Bytes(bytes) to (dataStart + len)
                 }
                 MAJOR_TEXT -> {
-                    val (length, dataStart) = decodeArgument(data, offset)
+                    val [length, dataStart] = decodeArgument(data, offset)
                     val len = length.toInt()
                     val text = data.copyOfRange(dataStart, dataStart + len).decodeToString()
                     Text(text) to (dataStart + len)
                 }
                 MAJOR_ARRAY -> {
-                    val (count, next) = decodeArgument(data, offset)
+                    val [count, next] = decodeArgument(data, offset)
                     val items = mutableListOf<CborItem>()
                     var pos = next
                     for (i in 0 until count.toInt()) {
-                        val (item, nextPos) = decodeItem(data, pos)
+                        val [item, nextPos] = decodeItem(data, pos, depth + 1)
                         items.add(item)
                         pos = nextPos
                     }
                     Array(items) to pos
                 }
                 MAJOR_MAP -> {
-                    val (count, next) = decodeArgument(data, offset)
+                    val [count, next] = decodeArgument(data, offset)
                     val entries = mutableListOf<Pair<CborItem, CborItem>>()
                     var pos = next
                     for (i in 0 until count.toInt()) {
-                        val (key, keyNext) = decodeItem(data, pos)
-                        val (value, valueNext) = decodeItem(data, keyNext)
+                        val [key, keyNext] = decodeItem(data, pos, depth + 1)
+                        val [value, valueNext] = decodeItem(data, keyNext, depth + 1)
                         entries.add(key to value)
                         pos = valueNext
                     }

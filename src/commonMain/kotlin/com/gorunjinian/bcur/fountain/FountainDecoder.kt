@@ -10,8 +10,19 @@ import com.gorunjinian.bcur.ResultType
  * pure fragments and mixed (XOR) fragments for error recovery.
  *
  * Ported from https://github.com/sparrowwallet/hummingbird
+ *
+ * @param maxPartCount the most fragments a message may declare. The first part's count sizes the
+ *   decoder and every mixed part costs work in proportion to it, so a part declaring two billion
+ *   fragments is refused rather than allowed to exhaust the memory.
  */
-class FountainDecoder {
+class FountainDecoder(val maxPartCount: Int) {
+    /** A decoder that accepts up to [DEFAULT_MAX_PART_COUNT] fragments. */
+    constructor() : this(DEFAULT_MAX_PART_COUNT)
+
+    init {
+        require(maxPartCount > 0) { "maxPartCount must be positive, got $maxPartCount" }
+    }
+
     private val _receivedPartIndexes: MutableSet<Int> = mutableSetOf()
     private val processedPartHashes: MutableSet<Int> = mutableSetOf()
     private val simpleParts: MutableMap<List<Int>, Part> = mutableMapOf()
@@ -141,7 +152,15 @@ class FountainDecoder {
     }
 
     private fun validatePart(part: FountainEncoder.Part): Boolean {
+        // Sequence numbers start at 1; 0 or a negative one names no fragment
+        if (part.seqNum < 1) return false
         if (expectedPartIndexes == null) {
+            // The first part sizes the decoder, so check it before anything is allocated: a
+            // fragment count within the limit, and a message that fits in that many fragments of
+            // this part's length, which joinFragments relies on once every fragment is in
+            if (part.seqLen !in 1..maxPartCount) return false
+            if (part.data.isEmpty() || part.messageLen < 1) return false
+            if (part.messageLen.toLong() > part.seqLen.toLong() * part.data.size) return false
             expectedPartIndexes = (0 until part.seqLen).toSet()
             expectedMessageLen = part.messageLen
             expectedChecksum = part.checksum
@@ -175,6 +194,13 @@ class FountainDecoder {
     )
 
     companion object {
+        /**
+         * The fragment count a decoder accepts unless told otherwise. Scanning that many animated
+         * QR frames takes the better part of an hour, and at 100 bytes a fragment (a common size)
+         * it is a 1 MB message.
+         */
+        const val DEFAULT_MAX_PART_COUNT = 10_000
+
         fun joinFragments(fragments: List<ByteArray>, messageLen: Int): ByteArray {
             val totalSize = fragments.sumOf { it.size }
             val concatenated = ByteArray(totalSize)

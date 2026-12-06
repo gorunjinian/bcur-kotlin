@@ -33,7 +33,7 @@ dependencies {
 ### Maven Central
 
 ```kotlin
-implementation("com.gorunjinian:bcur-kotlin:1.0.5")
+implementation("com.gorunjinian:bcur-kotlin:1.1.0")
 ```
 
 ## Usage

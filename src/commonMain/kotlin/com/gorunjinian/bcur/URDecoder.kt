@@ -42,22 +42,24 @@ class URDecoder(maxPartCount: Int) {
 
     /**
      * Receive a UR string part (single or multi-part).
-     * Returns true if the part was accepted.
+     * Returns true if the part was accepted, and false for any string that is not a valid part of the
+     * UR being received. It does not throw, whatever the string holds, and a part that is not
+     * accepted leaves the decoder as it was.
      *
      * For single-part URs, [result] is set immediately after one call.
      * For multi-part URs, call repeatedly until [result] is non-null.
      */
     fun receivePart(string: String): Boolean {
+        if (result != null) return false
         try {
-            if (result != null) return false
-
             val parsed = parse(string)
-            if (!validatePart(parsed.type)) return false
+            if (expectedType != null && expectedType != parsed.type) return false
 
             // Single-part UR
             if (parsed.components.size == 1) {
                 val body = parsed.components[0]
                 result = Result(ResultType.SUCCESS, decode(parsed.type, body), null)
+                expectedType = parsed.type
                 return true
             }
 
@@ -84,6 +86,8 @@ class URDecoder(maxPartCount: Int) {
                 if (!fountainDecoder.receivePart(part)) {
                     return false
                 }
+                // Only now: a damaged first part must not tie the decoder to the type it names
+                expectedType = parsed.type
 
                 val decoderResult = fountainDecoder.result
                 if (decoderResult != null) {
@@ -105,21 +109,9 @@ class URDecoder(maxPartCount: Int) {
             } else {
                 throw UR.InvalidURException("Invalid sequence component: $seq")
             }
-        } catch (_: UR.InvalidURException) {
-            return false
-        } catch (_: IllegalArgumentException) {
+        } catch (_: Exception) {
             return false
         }
-    }
-
-    private fun validatePart(type: String): Boolean {
-        if (expectedType == null) {
-            if (!UR.isValidType(type)) return false
-            expectedType = type
-        } else {
-            return expectedType == type
-        }
-        return true
     }
 
     class Result(
@@ -133,7 +125,7 @@ class URDecoder(maxPartCount: Int) {
 
         fun decode(string: String): UR {
             val parsed = parse(string)
-            if (parsed.components.isEmpty()) {
+            if (parsed.components.size != 1) {
                 throw UR.InvalidURException("Invalid path length")
             }
             return decode(parsed.type, parsed.components[0])

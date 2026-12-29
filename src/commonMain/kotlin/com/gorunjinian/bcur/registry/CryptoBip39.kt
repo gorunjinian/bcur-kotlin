@@ -30,23 +30,11 @@ class CryptoBip39(
         const val LANG_KEY = 2
 
         fun fromCbor(item: CborItem): CryptoBip39 {
-            val words = mutableListOf<String>()
-            var language: String? = null
+            val fields = item.toFields("BIP39 words", LANG_KEY, RegistryType.CRYPTO_BIP39)
+            val words = fields[WORDS_KEY]?.asItems("BIP39 word list")?.map { it.asText("BIP39 word") }
+            val language = fields[LANG_KEY]?.asText("BIP39 language")
 
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    WORDS_KEY -> {
-                        val array = v as CborItem.Array
-                        for (wordItem in array.items) {
-                            words.add((wordItem as CborItem.Text).value)
-                        }
-                    }
-                    LANG_KEY -> language = (v as CborItem.Text).value
-                }
-            }
-
-            require(words.isNotEmpty()) { "No BIP39 words" }
+            require(!words.isNullOrEmpty()) { "No BIP39 words" }
             return CryptoBip39(words, language)
         }
     }

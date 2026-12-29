@@ -78,80 +78,28 @@ object Cbor {
     }
 
     // --- Decoding ---
+    //
+    // Each function returns what it read and the offset after it. Malformed input, including an item
+    // of another major type or one that ends early, throws IllegalArgumentException.
 
+    /** Decode an unsigned integer (major type 0). */
     fun decodeUnsignedInt(data: ByteArray, offset: Int): Pair<ULong, Int> {
-        val initial = data[offset].toInt() and 0xFF
-        val additionalInfo = initial and 0x1F
-
-        return when {
-            additionalInfo <= 23 -> additionalInfo.toULong() to (offset + 1)
-            additionalInfo == 24 -> (data[offset + 1].toInt() and 0xFF).toULong() to (offset + 2)
-            additionalInfo == 25 -> {
-                val value = ((data[offset + 1].toInt() and 0xFF) shl 8) or
-                           (data[offset + 2].toInt() and 0xFF)
-                value.toULong() to (offset + 3)
-            }
-            additionalInfo == 26 -> {
-                val value = ((data[offset + 1].toLong() and 0xFF) shl 24) or
-                           ((data[offset + 2].toLong() and 0xFF) shl 16) or
-                           ((data[offset + 3].toLong() and 0xFF) shl 8) or
-                           (data[offset + 4].toLong() and 0xFF)
-                value.toULong() to (offset + 5)
-            }
-            additionalInfo == 27 -> {
-                val value = ((data[offset + 1].toLong() and 0xFF) shl 56) or
-                           ((data[offset + 2].toLong() and 0xFF) shl 48) or
-                           ((data[offset + 3].toLong() and 0xFF) shl 40) or
-                           ((data[offset + 4].toLong() and 0xFF) shl 32) or
-                           ((data[offset + 5].toLong() and 0xFF) shl 24) or
-                           ((data[offset + 6].toLong() and 0xFF) shl 16) or
-                           ((data[offset + 7].toLong() and 0xFF) shl 8) or
-                           (data[offset + 8].toLong() and 0xFF)
-                value.toULong() to (offset + 9)
-            }
-            else -> throw IllegalArgumentException("Unsupported CBOR unsigned int encoding: $additionalInfo")
-        }
+        val head = CborHead.read(data, offset, CborHead.UINT)
+        return head.argument to head.next
     }
 
+    /** Decode a byte string (major type 2). */
     fun decodeByteString(data: ByteArray, offset: Int): Pair<ByteArray, Int> {
-        val initial = data[offset].toInt() and 0xFF
-        val additionalInfo = initial and 0x1F
-
-        val (length, dataOffset) = when {
-            additionalInfo <= 23 -> additionalInfo to (offset + 1)
-            additionalInfo == 24 -> (data[offset + 1].toInt() and 0xFF) to (offset + 2)
-            additionalInfo == 25 -> {
-                val len = ((data[offset + 1].toInt() and 0xFF) shl 8) or
-                         (data[offset + 2].toInt() and 0xFF)
-                len to (offset + 3)
-            }
-            additionalInfo == 26 -> {
-                val len = ((data[offset + 1].toInt() and 0xFF) shl 24) or
-                         ((data[offset + 2].toInt() and 0xFF) shl 16) or
-                         ((data[offset + 3].toInt() and 0xFF) shl 8) or
-                         (data[offset + 4].toInt() and 0xFF)
-                len to (offset + 5)
-            }
-            else -> throw IllegalArgumentException("Unsupported CBOR byte string length: $additionalInfo")
-        }
-
-        return data.copyOfRange(dataOffset, dataOffset + length) to (dataOffset + length)
+        val head = CborHead.read(data, offset, CborHead.BYTES)
+        val end = head.next + head.countWithin(data)
+        return data.copyOfRange(head.next, end) to end
     }
 
+    /** Decode an array header (major type 4), returning the item count. */
     fun decodeArrayHeader(data: ByteArray, offset: Int): Pair<Int, Int> {
-        val initial = data[offset].toInt() and 0xFF
-        val additionalInfo = initial and 0x1F
-
-        return when {
-            additionalInfo <= 23 -> additionalInfo to (offset + 1)
-            additionalInfo == 24 -> (data[offset + 1].toInt() and 0xFF) to (offset + 2)
-            additionalInfo == 25 -> {
-                val count = ((data[offset + 1].toInt() and 0xFF) shl 8) or
-                           (data[offset + 2].toInt() and 0xFF)
-                count to (offset + 3)
-            }
-            else -> throw IllegalArgumentException("Unsupported CBOR array header: $additionalInfo")
-        }
+        val head = CborHead.read(data, offset, CborHead.ARRAY)
+        require(head.argument <= Int.MAX_VALUE.toULong()) { "CBOR array too long: ${head.argument} items" }
+        return head.argument.toInt() to head.next
     }
 
     /**
@@ -162,9 +110,12 @@ object Cbor {
 
     /**
      * Unwrap a CBOR byte string to get the raw bytes.
+     *
+     * @throws IllegalArgumentException when [cbor] is not exactly one untagged byte string
      */
     fun unwrapByteString(cbor: ByteArray): ByteArray {
-        val (data, _) = decodeByteString(cbor, 0)
+        val (data, end) = decodeByteString(cbor, 0)
+        require(end == cbor.size) { "${cbor.size - end} bytes after the CBOR byte string" }
         return data
     }
 }

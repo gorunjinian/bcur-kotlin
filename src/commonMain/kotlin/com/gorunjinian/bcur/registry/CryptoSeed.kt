@@ -42,23 +42,25 @@ open class CryptoSeed(
         const val BIRTHDATE_TAG = 100L
 
         fun fromCbor(item: CborItem): CryptoSeed {
-            var seed: ByteArray? = null
-            var birthdate: Long? = null
-            var name: String? = null
-            var note: String? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    PAYLOAD_KEY -> seed = (v as CborItem.Bytes).value
-                    BIRTHDATE_KEY -> birthdate = (v as CborItem.UInt).toLong()
-                    NAME_KEY -> name = (v as CborItem.Text).value
-                    NOTE_KEY -> note = (v as CborItem.Text).value
-                }
-            }
+            val fields = item.toFields("seed", NOTE_KEY, RegistryType.CRYPTO_SEED, RegistryType.SEED)
+            val seed = fields[PAYLOAD_KEY]?.asBytes("seed payload")
+            val birthdate = fields[BIRTHDATE_KEY]?.let { birthdateFromCbor(it) }
+            val name = fields[NAME_KEY]?.asText("seed name")
+            val note = fields[NOTE_KEY]?.asText("seed note")
 
             requireNotNull(seed) { "Seed is null" }
             return CryptoSeed(seed, birthdate, name, note)
+        }
+
+        /** Tag 100 counts days. Any other tag, such as 1 for seconds, would give a wrong date. */
+        internal fun birthdateFromCbor(item: CborItem): Long {
+            require(item is CborItem.UInt && item.value <= Long.MAX_VALUE.toULong()) {
+                "Seed birthdate must be a CBOR unsigned integer"
+            }
+            require(item.tags.isEmpty() || item.tags.singleOrNull() == BIRTHDATE_TAG.toULong()) {
+                "Unexpected CBOR tags on seed birthdate: ${item.tags}"
+            }
+            return item.toLong()
         }
     }
 }

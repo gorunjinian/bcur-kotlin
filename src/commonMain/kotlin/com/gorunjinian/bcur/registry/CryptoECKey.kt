@@ -34,18 +34,10 @@ open class CryptoECKey(
         const val DATA_KEY = 3
 
         fun fromCbor(item: CborItem): CryptoECKey {
-            var curve: Int? = null
-            var privateKey: Boolean? = null
-            var data: ByteArray? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    CURVE_KEY -> curve = (v as CborItem.UInt).toInt()
-                    PRIVATE_KEY -> privateKey = (v as CborItem.Bool).value
-                    DATA_KEY -> data = (v as CborItem.Bytes).value
-                }
-            }
+            val fields = item.toFields("EC key", DATA_KEY, RegistryType.CRYPTO_ECKEY, RegistryType.ECKEY)
+            val curve = fields[CURVE_KEY]?.asInt("EC key curve")
+            val privateKey = fields[PRIVATE_KEY]?.asBool("EC key is-private")
+            val data = fields[DATA_KEY]?.asBytes("EC key data")
 
             requireNotNull(data) { "EC key data is null" }
             return CryptoECKey(curve, privateKey, data)

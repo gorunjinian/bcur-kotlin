@@ -42,20 +42,14 @@ open class CryptoKeypath(
         const val SOURCE_FINGERPRINT_KEY = 2
         const val DEPTH_KEY = 3
 
-        fun fromCbor(item: CborItem): CryptoKeypath {
-            val components = mutableListOf<PathComponent>()
-            var sourceFingerprint: ByteArray? = null
-            var depth: Int? = null
+        /** BIP32 keeps the depth in one byte. */
+        internal const val MAX_DEPTH = 255
 
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    COMPONENTS_KEY -> components.addAll(PathComponent.fromCbor(v))
-                    SOURCE_FINGERPRINT_KEY -> sourceFingerprint =
-                        uLongToFingerprint((v as CborItem.UInt).value, 4)
-                    DEPTH_KEY -> depth = (v as CborItem.UInt).toInt()
-                }
-            }
+        fun fromCbor(item: CborItem): CryptoKeypath {
+            val fields = item.toFields("keypath", DEPTH_KEY, RegistryType.CRYPTO_KEYPATH, RegistryType.KEYPATH)
+            val components = fields[COMPONENTS_KEY]?.let { PathComponent.fromCbor(it) } ?: emptyList()
+            val sourceFingerprint = fields[SOURCE_FINGERPRINT_KEY]?.asFingerprint("keypath source fingerprint")
+            val depth = fields[DEPTH_KEY]?.asInt("keypath depth", max = MAX_DEPTH)
 
             return CryptoKeypath(components, sourceFingerprint, depth)
         }

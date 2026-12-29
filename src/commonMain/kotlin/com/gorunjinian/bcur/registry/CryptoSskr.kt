@@ -15,7 +15,8 @@ open class CryptoSskr(val split: ByteArray) : RegistryItem() {
 
     companion object {
         fun fromCbor(item: CborItem): CryptoSskr {
-            val bytes = (item as CborItem.Bytes).value
+            val bytes = item.asBytes("SSKR share", RegistryType.CRYPTO_SSKR, RegistryType.SSKR)
+            require(bytes.isNotEmpty()) { "SSKR share is empty" }
             // Strip the first byte (normalized split)
             val normalized = bytes.copyOfRange(1, bytes.size)
             return CryptoSskr(normalized)

@@ -15,7 +15,7 @@ open class CryptoPSBT(val psbt: ByteArray) : RegistryItem() {
 
     companion object {
         fun fromCbor(item: CborItem): CryptoPSBT {
-            return CryptoPSBT((item as CborItem.Bytes).value)
+            return CryptoPSBT(item.asBytes("PSBT", RegistryType.CRYPTO_PSBT, RegistryType.PSBT))
         }
     }
 }

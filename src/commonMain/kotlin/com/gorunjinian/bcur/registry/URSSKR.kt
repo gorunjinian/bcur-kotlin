@@ -9,7 +9,8 @@ class URSSKR(split: ByteArray) : CryptoSskr(split) {
 
     companion object {
         fun fromCbor(item: CborItem): URSSKR {
-            val bytes = (item as CborItem.Bytes).value
+            val bytes = item.asBytes("SSKR share", RegistryType.CRYPTO_SSKR, RegistryType.SSKR)
+            require(bytes.isNotEmpty()) { "SSKR share is empty" }
             val normalized = bytes.copyOfRange(1, bytes.size)
             return URSSKR(normalized)
         }

@@ -246,7 +246,7 @@ import com.gorunjinian.bcur.URDecoder
 
 | Method | Returns | Description |
 |--------|---------|-------------|
-| `receivePart(string: String)` | `Boolean` | Feed a scanned UR string. Returns true if accepted. Check `result` after each call. |
+| `receivePart(string: String)` | `Boolean` | Feed a scanned UR string. Returns true if accepted. Returns false, and never throws, for a string that is not a valid part of the UR being received. Check `result` after each call. |
 
 #### Companion Methods
 
@@ -324,6 +324,8 @@ import com.gorunjinian.bcur.Cbor
 | `decodeArrayHeader()` | `(data: ByteArray, offset: Int): Pair<Int, Int>` | Returns count and next offset |
 | `unwrapByteString()` | `(cbor: ByteArray): ByteArray` | Convenience: strips CBOR byte string header |
 
+The decode functions throw `IllegalArgumentException` for an item of another type or one that ends early. `unwrapByteString()`, and so `UR.toBytes()`, also requires that nothing follows the byte string.
+
 ---
 
 ### FountainEncoder
@@ -388,6 +390,8 @@ data class Part(
 
 Reassembles messages from fountain-coded parts. Handles both pure and mixed (XOR) fragments.
 
+The message is decoded as soon as the parts received determine it. The decoder stores at most one part per fragment, so an animation that never completes does not use more and more memory. A part that contradicts the ones before it ends the scan with a `FAILURE` result ("Inconsistent parts").
+
 ```kotlin
 import com.gorunjinian.bcur.fountain.FountainDecoder
 ```
@@ -407,14 +411,14 @@ import com.gorunjinian.bcur.fountain.FountainDecoder
 | `expectedPartCount`        | `Int`        | Total expected parts |
 | `receivedPartIndexes`      | `Set<Int>`   | Indexes received so far |
 | `lastPartIndexes`          | `Set<Int>?`  | Indexes in last processed part |
-| `processedPartsCount`      | `Int`        | Unique parts processed |
+| `processedPartsCount`      | `Int`        | Unique parts processed. Stops counting at 10 times `expectedPartCount` |
 | `estimatedPercentComplete` | `Double`     | Progress estimate (0.0 to 0.99) |
 
 #### Methods
 
 | Method | Signature | Description |
 |--------|-----------|-------------|
-| `receivePart()` | `(encoderPart: FountainEncoder.Part): Boolean` | Process a fountain part. Returns true if accepted. |
+| `receivePart()` | `(encoderPart: FountainEncoder.Part): Boolean` | Process a fountain part. Returns true if accepted. Check `result` after each call. |
 
 ---
 
@@ -506,9 +510,10 @@ val value = map.get(3)  // Returns CborItem? for key 3
 // Encode any CborItem to bytes
 val encoded: ByteArray = item.encode()
 
-// Decode bytes back to a CborItem. Arrays and maps nested more than
-// CborItem.MAX_NESTING_DEPTH (128) levels deep are refused with an
-// IllegalArgumentException, so untrusted input can't overflow the stack.
+// Decode bytes back to a CborItem. The bytes must hold exactly one item.
+// Malformed input is refused with an IllegalArgumentException, and so are arrays
+// and maps nested more than CborItem.MAX_NESTING_DEPTH (128) levels deep, so
+// untrusted input can't overflow the stack.
 val decoded: CborItem = CborItem.decode(encoded)
 
 // Round-trip example
@@ -532,14 +537,14 @@ coinInfo.tagged(305UL)  // Tag as crypto-coininfo
 val item = ecKey.toCbor().tagged(306UL)
 
 // Multiple tags (used by CryptoOutput for script expressions)
-// For wsh(wpkh(hdkey)): tags = [401, 404, 303]
+// For sh(wpkh(hdkey)): tags = [400, 404, 303]
 val output = CborItem.Map()
-output.tags.addAll(listOf(401UL, 404UL, 303UL))
-// Encodes as: tag(401) tag(404) tag(303) map{...}
+output.tags.addAll(listOf(400UL, 404UL, 303UL))
+// Encodes as: tag(400) tag(404) tag(303) map{...}
 
 // Reading tags after decode
 val decoded = CborItem.decode(bytes)
-decoded.tags  // [401, 404, 303] - outermost first
+decoded.tags  // [400, 404, 303] - outermost first
 ```
 
 ---
@@ -558,6 +563,8 @@ RegistryItem (abstract)
 
 Companion.fromCbor(CborItem)  -- Deserialize from structured CBOR
 ```
+
+`fromCbor` refuses anything it does not understand with an `IllegalArgumentException`, rather than skip it: unknown or repeated map keys, values of the wrong type or out of range, unknown path components, and tags that don't belong. A UR comes from whoever shows the QR code, and skipping an item means returning something other than what was sent.
 
 Two generations of types exist:
 
@@ -901,14 +908,16 @@ CryptoOutput(scriptExpressions: List<ScriptExpression>, multiKey: MultiKey)
 
 #### Tag Chaining
 
-`CryptoOutput` uses CBOR tag chaining to represent nested script expressions. For `wsh(wpkh(hdkey))`, the CBOR structure is:
+`CryptoOutput` uses CBOR tag chaining to represent nested script expressions. For `sh(wpkh(hdkey))`, the CBOR structure is:
 
 ```
-tag(401)           -- wsh (outermost script)
+tag(400)           -- sh (outermost script)
   tag(404)         -- wpkh
     tag(303)       -- crypto-hdkey
       map{...}     -- the HD key data
 ```
+
+`fromCbor` refuses tags that do not nest into a valid script around a key, such as `wsh(wpkh(...))` or a repeated tag.
 
 #### Example: Single-sig wpkh
 
@@ -1078,17 +1087,30 @@ import com.gorunjinian.bcur.registry.MultiKey
 
 Implements `CborSerializable` but NOT `RegistryItem` -- it cannot be independently serialized to a UR.
 
-#### Constructor
+#### Constructors
 
 ```kotlin
-MultiKey(
-    threshold: Int,
-    ecKeys: List<CryptoECKey>,
-    hdKeys: List<CryptoHDKey>
-)
+// Keys in script order, each a CryptoHDKey or a CryptoECKey
+MultiKey(threshold: Int, keys: List<RegistryItem>)
+
+// The EC keys followed by the HD keys
+MultiKey(threshold: Int, ecKeys: List<CryptoECKey>, hdKeys: List<CryptoHDKey>)
 ```
 
-One of `ecKeys` or `hdKeys` must be non-empty. Each key is tagged with its respective type tag (306 or 303) in the CBOR array.
+`threshold` must be between 1 and the number of keys. Each key is tagged with its respective type tag (306 or 303) in the CBOR array.
+
+#### Properties
+
+| Property | Type | Description |
+|----------|------|-------------|
+| `threshold` | `Int` | How many signatures are required |
+| `keys` | `List<RegistryItem>` | All the keys, in script order |
+| `ecKeys` | `List<CryptoECKey>` | Only the EC keys |
+| `hdKeys` | `List<CryptoHDKey>` | Only the HD keys |
+
+**Build descriptors from `keys`.** One multisig may mix EC and HD keys, in which case `ecKeys` and `hdKeys` are each missing some of its cosigners. `multi(...)` also depends on the order, which only `keys` has. If you support HD keys only, check that `ecKeys` is empty before you use `hdKeys`.
+
+`fromCbor` refuses a multisig with a key it does not understand, for example one tagged 40303.
 
 ---
 
@@ -1600,13 +1622,8 @@ try {
     val item = CborItem.decode(bytes)
     val hdKey = CryptoHDKey.fromCbor(item)
 } catch (e: IllegalArgumentException) {
-    // Malformed CBOR data, or nesting deeper than CborItem.MAX_NESTING_DEPTH
-} catch (e: IndexOutOfBoundsException) {
-    // CBOR data that ends early
-} catch (e: IllegalStateException) {
-    // Missing required fields (e.g., "Key data is null")
-} catch (e: ClassCastException) {
-    // Unexpected CBOR type (e.g., expected Map but got Bytes)
+    // Malformed CBOR, or CBOR that is not an HD key: missing, unknown or repeated
+    // fields, unexpected types or tags, values out of range
 }
 
 // RegistryType lookup
@@ -1631,9 +1648,9 @@ try {
 | `UR.InvalidURException` | Invalid UR string, bad type, multi-part passed to `parse()` |
 | `Bytewords.InvalidBytewordsException` | Unknown byteword during decode |
 | `Bytewords.InvalidChecksumException` | CRC32 mismatch or data too short |
-| `IllegalArgumentException` | Invalid CBOR data, unknown registry type, invalid path component, Goerli on non-Ethereum |
-| `IllegalStateException` | Missing required CBOR fields during deserialization |
-| `ClassCastException` | Unexpected CBOR structure (wrong major type) |
+| `IllegalArgumentException` | Invalid CBOR data, CBOR that a registry type does not understand, unknown registry type, invalid path component, invalid multisig threshold, Goerli on non-Ethereum |
+
+`URDecoder.receivePart()` throws none of these; it returns false.
 
 ---
 

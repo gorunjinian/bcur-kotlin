@@ -41,16 +41,13 @@ class URAccountDescriptor(
         const val OUTPUT_DESCRIPTORS_KEY = 2
 
         fun fromCbor(cbor: CborItem): URAccountDescriptor {
-            val map = cbor as CborItem.Map
+            val fields = cbor.toFields("account", OUTPUT_DESCRIPTORS_KEY, RegistryType.ACCOUNT_DESCRIPTOR)
+            val masterFingerprint = fields[MASTER_FINGERPRINT_KEY]?.asFingerprint("account master fingerprint")
+            val descriptors = fields[OUTPUT_DESCRIPTORS_KEY]?.asItems("account output descriptors")
 
-            val fpItem = map.get(MASTER_FINGERPRINT_KEY)
-                ?: throw IllegalStateException("Missing master fingerprint")
-            val masterFingerprint = uLongToFingerprint((fpItem as CborItem.UInt).value, 4)
-
-            val descriptorArray = map.get(OUTPUT_DESCRIPTORS_KEY) as CborItem.Array
-            val descriptors = descriptorArray.items.map { UROutputDescriptor.fromCbor(it) }
-
-            return URAccountDescriptor(masterFingerprint, descriptors)
+            requireNotNull(masterFingerprint) { "Missing master fingerprint" }
+            requireNotNull(descriptors) { "Missing output descriptors" }
+            return URAccountDescriptor(masterFingerprint, descriptors.map { UROutputDescriptor.fromCbor(it) })
         }
     }
 }

@@ -35,18 +35,10 @@ open class CryptoAddress(
         const val DATA_KEY = 3
 
         fun fromCbor(item: CborItem): CryptoAddress {
-            var info: CryptoCoinInfo? = null
-            var type: Type? = null
-            var data: ByteArray? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    INFO_KEY -> info = CryptoCoinInfo.fromCbor(v)
-                    TYPE_KEY -> type = Type.entries[(v as CborItem.UInt).toInt()]
-                    DATA_KEY -> data = (v as CborItem.Bytes).value
-                }
-            }
+            val fields = item.toFields("address", DATA_KEY, RegistryType.CRYPTO_ADDRESS, RegistryType.ADDRESS)
+            val info = fields[INFO_KEY]?.let { CryptoCoinInfo.fromCbor(it) }
+            val type = fields[TYPE_KEY]?.let { Type.entries[it.asInt("address type", max = Type.entries.lastIndex)] }
+            val data = fields[DATA_KEY]?.asBytes("address data")
 
             requireNotNull(data) { "Address data is null" }
             return CryptoAddress(info, type, data)

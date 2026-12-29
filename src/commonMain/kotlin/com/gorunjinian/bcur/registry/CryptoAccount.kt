@@ -26,10 +26,8 @@ class CryptoAccount(
 
         val array = CborItem.Array()
         for (output in outputDescriptors) {
-            val outputItem = output.toCbor()
-            // Append CRYPTO_OUTPUT tag at the innermost position
-            outputItem.tags.add(RegistryType.CRYPTO_OUTPUT.tag!!.toULong())
-            array.items.add(outputItem)
+            // The output tag goes outermost, around the script expressions
+            array.items.add(output.toCbor().tagged(RegistryType.CRYPTO_OUTPUT.tag!!.toULong()))
         }
         map.put(CborItem.UInt(OUTPUT_DESCRIPTORS_KEY), array)
 
@@ -41,16 +39,13 @@ class CryptoAccount(
         const val OUTPUT_DESCRIPTORS_KEY = 2
 
         fun fromCbor(cbor: CborItem): CryptoAccount {
-            val map = cbor as CborItem.Map
+            val fields = cbor.toFields("account", OUTPUT_DESCRIPTORS_KEY, RegistryType.CRYPTO_ACCOUNT)
+            val masterFingerprint = fields[MASTER_FINGERPRINT_KEY]?.asFingerprint("account master fingerprint")
+            val descriptors = fields[OUTPUT_DESCRIPTORS_KEY]?.asItems("account output descriptors")
 
-            val fpItem = map.get(MASTER_FINGERPRINT_KEY)
-                ?: throw IllegalStateException("Missing master fingerprint")
-            val masterFingerprint = uLongToFingerprint((fpItem as CborItem.UInt).value, 4)
-
-            val outputArray = map.get(OUTPUT_DESCRIPTORS_KEY) as CborItem.Array
-            val outputs = outputArray.items.map { CryptoOutput.fromCbor(it) }
-
-            return CryptoAccount(masterFingerprint, outputs)
+            requireNotNull(masterFingerprint) { "Missing master fingerprint" }
+            requireNotNull(descriptors) { "Missing output descriptors" }
+            return CryptoAccount(masterFingerprint, descriptors.map { CryptoOutput.fromCbor(it) })
         }
     }
 }

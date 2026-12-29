@@ -14,19 +14,10 @@ class URKeypath(
 
     companion object {
         fun fromCbor(item: CborItem): URKeypath {
-            var components = listOf<PathComponent>()
-            var sourceFingerprint: ByteArray? = null
-            var depth: Int? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    COMPONENTS_KEY -> components = PathComponent.fromCbor(v)
-                    SOURCE_FINGERPRINT_KEY -> sourceFingerprint =
-                        uLongToFingerprint((v as CborItem.UInt).value, 4)
-                    DEPTH_KEY -> depth = (v as CborItem.UInt).toInt()
-                }
-            }
+            val fields = item.toFields("keypath", DEPTH_KEY, RegistryType.CRYPTO_KEYPATH, RegistryType.KEYPATH)
+            val components = fields[COMPONENTS_KEY]?.let { PathComponent.fromCbor(it) } ?: emptyList()
+            val sourceFingerprint = fields[SOURCE_FINGERPRINT_KEY]?.asFingerprint("keypath source fingerprint")
+            val depth = fields[DEPTH_KEY]?.asInt("keypath depth", max = MAX_DEPTH)
 
             return URKeypath(components, sourceFingerprint, depth)
         }

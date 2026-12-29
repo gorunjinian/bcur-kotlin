@@ -9,7 +9,7 @@ class URPSBT(psbt: ByteArray) : CryptoPSBT(psbt) {
 
     companion object {
         fun fromCbor(item: CborItem): URPSBT {
-            return URPSBT((item as CborItem.Bytes).value)
+            return URPSBT(item.asBytes("PSBT", RegistryType.CRYPTO_PSBT, RegistryType.PSBT))
         }
     }
 }

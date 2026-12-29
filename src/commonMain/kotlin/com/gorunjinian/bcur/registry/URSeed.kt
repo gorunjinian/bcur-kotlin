@@ -14,20 +14,11 @@ class URSeed(
 
     companion object {
         fun fromCbor(item: CborItem): URSeed {
-            var seed: ByteArray? = null
-            var birthdate: Long? = null
-            var name: String? = null
-            var note: String? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    PAYLOAD_KEY -> seed = (v as CborItem.Bytes).value
-                    BIRTHDATE_KEY -> birthdate = (v as CborItem.UInt).toLong()
-                    NAME_KEY -> name = (v as CborItem.Text).value
-                    NOTE_KEY -> note = (v as CborItem.Text).value
-                }
-            }
+            val fields = item.toFields("seed", NOTE_KEY, RegistryType.CRYPTO_SEED, RegistryType.SEED)
+            val seed = fields[PAYLOAD_KEY]?.asBytes("seed payload")
+            val birthdate = fields[BIRTHDATE_KEY]?.let { birthdateFromCbor(it) }
+            val name = fields[NAME_KEY]?.asText("seed name")
+            val note = fields[NOTE_KEY]?.asText("seed note")
 
             requireNotNull(seed) { "Seed is null" }
             return URSeed(seed, birthdate, name, note)

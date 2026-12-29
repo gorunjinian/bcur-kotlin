@@ -124,33 +124,17 @@ open class CryptoHDKey private constructor(
         const val NOTE_KEY = 10
 
         fun fromCbor(item: CborItem): CryptoHDKey {
-            var isMasterKey = false
-            var isPrivateKey: Boolean? = null
-            var keyData: ByteArray? = null
-            var chainCode: ByteArray? = null
-            var useInfo: CryptoCoinInfo? = null
-            var origin: CryptoKeypath? = null
-            var children: CryptoKeypath? = null
-            var parentFingerprint: ByteArray? = null
-            var name: String? = null
-            var note: String? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    IS_MASTER_KEY -> isMasterKey = (v as CborItem.Bool).value
-                    IS_PRIVATE_KEY -> isPrivateKey = (v as CborItem.Bool).value
-                    KEY_DATA_KEY -> keyData = (v as CborItem.Bytes).value
-                    CHAIN_CODE_KEY -> chainCode = (v as CborItem.Bytes).value
-                    USE_INFO_KEY -> useInfo = CryptoCoinInfo.fromCbor(v)
-                    ORIGIN_KEY -> origin = CryptoKeypath.fromCbor(v)
-                    CHILDREN_KEY -> children = CryptoKeypath.fromCbor(v)
-                    PARENT_FINGERPRINT_KEY -> parentFingerprint =
-                        uLongToFingerprint((v as CborItem.UInt).value, 4)
-                    NAME_KEY -> name = (v as CborItem.Text).value
-                    NOTE_KEY -> note = (v as CborItem.Text).value
-                }
-            }
+            val fields = item.toFields("HD key", NOTE_KEY, RegistryType.CRYPTO_HDKEY, RegistryType.HDKEY)
+            val isMasterKey = fields[IS_MASTER_KEY]?.asBool("HD key is-master") ?: false
+            val isPrivateKey = fields[IS_PRIVATE_KEY]?.asBool("HD key is-private")
+            val keyData = fields[KEY_DATA_KEY]?.asBytes("HD key data")
+            val chainCode = fields[CHAIN_CODE_KEY]?.asBytes("HD key chain code")
+            val useInfo = fields[USE_INFO_KEY]?.let { CryptoCoinInfo.fromCbor(it) }
+            val origin = fields[ORIGIN_KEY]?.let { CryptoKeypath.fromCbor(it) }
+            val children = fields[CHILDREN_KEY]?.let { CryptoKeypath.fromCbor(it) }
+            val parentFingerprint = fields[PARENT_FINGERPRINT_KEY]?.asFingerprint("HD key parent fingerprint")
+            val name = fields[NAME_KEY]?.asText("HD key name")
+            val note = fields[NOTE_KEY]?.asText("HD key note")
 
             requireNotNull(keyData) { "Key data is null" }
 

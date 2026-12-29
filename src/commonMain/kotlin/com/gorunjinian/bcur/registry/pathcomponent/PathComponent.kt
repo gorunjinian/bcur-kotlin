@@ -1,6 +1,9 @@
 package com.gorunjinian.bcur.registry.pathcomponent
 
 import com.gorunjinian.bcur.CborItem
+import com.gorunjinian.bcur.registry.asBool
+import com.gorunjinian.bcur.registry.asInt
+import com.gorunjinian.bcur.registry.asItems
 
 /**
  * Abstract base for BIP32 key path components.
@@ -46,54 +49,44 @@ sealed class PathComponent {
             return array
         }
 
-        /** Decode a list of path components from a CBOR array. */
+        /**
+         * Decode a list of path components from a CBOR array.
+         *
+         * @throws IllegalArgumentException when any item is not part of a component
+         */
         fun fromCbor(item: CborItem): List<PathComponent> {
             val components = mutableListOf<PathComponent>()
-            val array = item as CborItem.Array
-            var i = 0
-            while (i < array.items.size) {
-                val component = array.items[i]
-                if (component is CborItem.Array) {
-                    val sub = component.items
-                    when {
-                        sub.isEmpty() -> {
-                            // Wildcard
-                            i++
-                            val hardened = (array.items[i] as CborItem.Bool).value
-                            components.add(WildcardPathComponent(hardened))
-                        }
-                        sub.size == 2 -> {
-                            // Range
-                            i++
-                            val hardened = (array.items[i] as CborItem.Bool).value
-                            val start = (sub[0] as CborItem.UInt).toInt()
-                            val end = (sub[1] as CborItem.UInt).toInt()
-                            components.add(RangePathComponent(start, end, hardened))
-                        }
-                        sub.size == 4 -> {
-                            // Pair
-                            val extIndex = (sub[0] as CborItem.UInt).toInt()
-                            val extHardened = (sub[1] as CborItem.Bool).value
-                            val intIndex = (sub[2] as CborItem.UInt).toInt()
-                            val intHardened = (sub[3] as CborItem.Bool).value
-                            components.add(
+            val items = item.asItems("path components").iterator()
+            while (items.hasNext()) {
+                val component = items.next()
+                components.add(
+                    if (component is CborItem.Array) {
+                        val sub = component.asItems("path component")
+                        when (sub.size) {
+                            0 -> WildcardPathComponent(hardenedFlag(items))
+                            2 -> RangePathComponent(childIndex(sub[0]), childIndex(sub[1]), hardenedFlag(items))
+                            4 -> {
+                                val pair = sub.iterator()
                                 PairPathComponent(
-                                    IndexPathComponent(extIndex, extHardened),
-                                    IndexPathComponent(intIndex, intHardened)
+                                    external = IndexPathComponent(childIndex(pair.next()), hardenedFlag(pair)),
+                                    internal = IndexPathComponent(childIndex(pair.next()), hardenedFlag(pair))
                                 )
-                            )
+                            }
+                            else -> throw IllegalArgumentException("Unknown path component: array of ${sub.size} items")
                         }
+                    } else {
+                        IndexPathComponent(childIndex(component), hardenedFlag(items))
                     }
-                } else if (component is CborItem.UInt) {
-                    // Index
-                    val index = component.toInt()
-                    i++
-                    val hardened = (array.items[i] as CborItem.Bool).value
-                    components.add(IndexPathComponent(index, hardened))
-                }
-                i++
+                )
             }
             return components
+        }
+
+        private fun childIndex(item: CborItem): Int = item.asInt("path component index")
+
+        private fun hardenedFlag(items: Iterator<CborItem>): Boolean {
+            require(items.hasNext()) { "Path component without its hardened flag" }
+            return items.next().asBool("path component hardened flag")
         }
     }
 }

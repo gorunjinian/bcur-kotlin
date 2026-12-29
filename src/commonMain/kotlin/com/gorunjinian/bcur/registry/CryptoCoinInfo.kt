@@ -59,16 +59,9 @@ open class CryptoCoinInfo(
         const val NETWORK_KEY = 2
 
         fun fromCbor(item: CborItem): CryptoCoinInfo {
-            var type: Int? = null
-            var network: Int? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    TYPE_KEY -> type = (v as CborItem.UInt).toInt()
-                    NETWORK_KEY -> network = (v as CborItem.UInt).toInt()
-                }
-            }
+            val fields = item.toFields("coin info", NETWORK_KEY, RegistryType.CRYPTO_COIN_INFO, RegistryType.COIN_INFO)
+            val type = fields[TYPE_KEY]?.asInt("coin type")
+            val network = fields[NETWORK_KEY]?.asInt("coin network")
 
             return CryptoCoinInfo(type, network)
         }

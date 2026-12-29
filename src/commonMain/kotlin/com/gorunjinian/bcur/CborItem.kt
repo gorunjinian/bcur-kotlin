@@ -13,7 +13,7 @@ package com.gorunjinian.bcur
  * - Major type 6: Semantic tags (stored as a list on each item)
  * - Major type 7: Simple values (booleans, null)
  *
- * Independent of [Cbor] (the minimal transport-layer encoder).
+ * [Cbor] is the smaller encoder and decoder that the UR transport layer uses.
  */
 sealed class CborItem {
 
@@ -140,27 +140,27 @@ sealed class CborItem {
     private fun encodeTo(out: MutableList<Byte>) {
         // Write tags outermost first
         for (tag in tags) {
-            encodeHead(out, MAJOR_TAG, tag)
+            encodeHead(out, CborHead.TAG, tag)
         }
         // Write the item
         when (this) {
-            is UInt -> encodeHead(out, MAJOR_UINT, value)
-            is NInt -> encodeHead(out, MAJOR_NINT, value)
+            is UInt -> encodeHead(out, CborHead.UINT, value)
+            is NInt -> encodeHead(out, CborHead.NINT, value)
             is Bytes -> {
-                encodeHead(out, MAJOR_BYTES, value.size.toULong())
+                encodeHead(out, CborHead.BYTES, value.size.toULong())
                 for (b in value) out.add(b)
             }
             is Text -> {
                 val utf8 = value.encodeToByteArray()
-                encodeHead(out, MAJOR_TEXT, utf8.size.toULong())
+                encodeHead(out, CborHead.TEXT, utf8.size.toULong())
                 for (b in utf8) out.add(b)
             }
             is Array -> {
-                encodeHead(out, MAJOR_ARRAY, items.size.toULong())
+                encodeHead(out, CborHead.ARRAY, items.size.toULong())
                 for (item in items) item.encodeTo(out)
             }
             is Map -> {
-                encodeHead(out, MAJOR_MAP, entries.size.toULong())
+                encodeHead(out, CborHead.MAP, entries.size.toULong())
                 for ([k, v] in entries) {
                     k.encodeTo(out)
                     v.encodeTo(out)
@@ -174,16 +174,6 @@ sealed class CborItem {
     // ==================== Decoder ====================
 
     companion object {
-        // Major type constants (shifted to top 3 bits position)
-        private const val MAJOR_UINT: Int = 0    // 000
-        private const val MAJOR_NINT: Int = 1    // 001
-        private const val MAJOR_BYTES: Int = 2   // 010
-        private const val MAJOR_TEXT: Int = 3     // 011
-        private const val MAJOR_ARRAY: Int = 4   // 100
-        private const val MAJOR_MAP: Int = 5     // 101
-        private const val MAJOR_TAG: Int = 6     // 110
-        private const val MAJOR_SIMPLE: Int = 7  // 111
-
         /**
          * How many arrays and maps an item may sit inside. The decoder recurses once per level, and
          * one byte opens a level, so an animated UR can nest deep enough to overflow the stack;
@@ -191,18 +181,26 @@ sealed class CborItem {
          */
         const val MAX_NESTING_DEPTH = 128
 
-        /** Decode a single CBOR item from bytes. */
+        /**
+         * Decode [data], which must hold exactly one CBOR item.
+         *
+         * Repeated map keys are kept as they are: [Map.entries] shows them all, [Map.get] the first.
+         * The `fromCbor` decoders of the registry types refuse them.
+         *
+         * @throws IllegalArgumentException when [data] is malformed, ends early, holds more than the
+         *   one item, or nests arrays and maps more than [MAX_NESTING_DEPTH] levels deep
+         */
         fun decode(data: ByteArray): CborItem {
-            val [item, _] = decodeItem(data, 0)
+            val [item, end] = decodeItem(data, 0)
+            require(end == data.size) { "${data.size - end} bytes after the CBOR item" }
             return item
         }
 
         /**
-         * Decode a CBOR item starting at [offset], returning (item, nextOffset).
+         * Decode a CBOR item starting at [offset], returning (item, nextOffset). More data may follow.
          *
-         * @throws IllegalArgumentException when arrays and maps nest more than [MAX_NESTING_DEPTH]
-         *   levels deep. Other malformed input throws [IllegalArgumentException], or
-         *   [IndexOutOfBoundsException] when it ends early.
+         * @throws IllegalArgumentException when the item is malformed, ends early, or nests arrays
+         *   and maps more than [MAX_NESTING_DEPTH] levels deep
          */
         fun decodeItem(data: ByteArray, offset: Int): Pair<CborItem, Int> = decodeItem(data, offset, depth = 0)
 
@@ -210,61 +208,49 @@ sealed class CborItem {
             require(depth <= MAX_NESTING_DEPTH) { "CBOR nested more than $MAX_NESTING_DEPTH levels deep at offset $offset" }
             // Collect tags
             val collectedTags = mutableListOf<ULong>()
-            var pos = offset
-
-            while (pos < data.size) {
-                val initial = data[pos].toInt() and 0xFF
-                val majorType = initial ushr 5
-                if (majorType != MAJOR_TAG) break
-                val [tagValue, nextPos] = decodeArgument(data, pos)
-                collectedTags.add(tagValue)
-                pos = nextPos
+            var head = CborHead.read(data, offset)
+            var itemOffset = offset
+            while (head.majorType == CborHead.TAG) {
+                collectedTags.add(head.argument)
+                itemOffset = head.next
+                head = CborHead.read(data, itemOffset)
             }
 
-            val [item, nextPos] = decodeNonTagItem(data, pos, depth)
-            item.tags.addAll(collectedTags)
+            val [item, nextPos] = decodeNonTagItem(data, itemOffset, head, depth)
+            if (collectedTags.isNotEmpty()) {
+                // Null is one shared object, so a tag put on it would show up on every other null
+                require(item !is Null) { "Tagged null is not supported, at offset $offset" }
+                item.tags.addAll(collectedTags)
+            }
             return item to nextPos
         }
 
-        private fun decodeNonTagItem(data: ByteArray, offset: Int, depth: Int): Pair<CborItem, Int> {
-            val initial = data[offset].toInt() and 0xFF
-            return when (val majorType = initial ushr 5) {
-                MAJOR_UINT -> {
-                    val [value, next] = decodeArgument(data, offset)
-                    UInt(value) to next
+        private fun decodeNonTagItem(data: ByteArray, offset: Int, head: CborHead, depth: Int): Pair<CborItem, Int> {
+            return when (head.majorType) {
+                CborHead.UINT -> UInt(head.argument) to head.next
+                CborHead.NINT -> NInt(head.argument) to head.next
+                CborHead.BYTES -> {
+                    val end = head.next + head.countWithin(data)
+                    Bytes(data.copyOfRange(head.next, end)) to end
                 }
-                MAJOR_NINT -> {
-                    val [value, next] = decodeArgument(data, offset)
-                    NInt(value) to next
+                CborHead.TEXT -> {
+                    val end = head.next + head.countWithin(data)
+                    Text(decodeUtf8(data, head.next, end)) to end
                 }
-                MAJOR_BYTES -> {
-                    val [length, dataStart] = decodeArgument(data, offset)
-                    val len = length.toInt()
-                    val bytes = data.copyOfRange(dataStart, dataStart + len)
-                    Bytes(bytes) to (dataStart + len)
-                }
-                MAJOR_TEXT -> {
-                    val [length, dataStart] = decodeArgument(data, offset)
-                    val len = length.toInt()
-                    val text = data.copyOfRange(dataStart, dataStart + len).decodeToString()
-                    Text(text) to (dataStart + len)
-                }
-                MAJOR_ARRAY -> {
-                    val [count, next] = decodeArgument(data, offset)
+                CborHead.ARRAY -> {
                     val items = mutableListOf<CborItem>()
-                    var pos = next
-                    for (i in 0 until count.toInt()) {
+                    var pos = head.next
+                    repeat(head.countWithin(data)) {
                         val [item, nextPos] = decodeItem(data, pos, depth + 1)
                         items.add(item)
                         pos = nextPos
                     }
                     Array(items) to pos
                 }
-                MAJOR_MAP -> {
-                    val [count, next] = decodeArgument(data, offset)
+                CborHead.MAP -> {
                     val entries = mutableListOf<Pair<CborItem, CborItem>>()
-                    var pos = next
-                    for (i in 0 until count.toInt()) {
+                    var pos = head.next
+                    repeat(head.countWithin(data, minUnitSize = 2)) {
                         val [key, keyNext] = decodeItem(data, pos, depth + 1)
                         val [value, valueNext] = decodeItem(data, keyNext, depth + 1)
                         entries.add(key to value)
@@ -272,62 +258,22 @@ sealed class CborItem {
                     }
                     Map(entries) to pos
                 }
-                MAJOR_SIMPLE -> {
-                    when (val additionalInfo = initial and 0x1F) {
-                        20 -> Bool(false) to (offset + 1)
-                        21 -> Bool(true) to (offset + 1)
-                        22 -> Null to (offset + 1)
-                        else -> throw IllegalArgumentException(
-                            "Unsupported simple value: $additionalInfo at offset $offset"
-                        )
-                    }
+                else -> when (head.additionalInfo) { // CborHead.SIMPLE: tags were taken off already
+                    20 -> Bool(false) to head.next
+                    21 -> Bool(true) to head.next
+                    22 -> Null to head.next
+                    else -> throw IllegalArgumentException(
+                        "Unsupported simple value: ${head.additionalInfo} at offset $offset"
+                    )
                 }
-                else -> throw IllegalArgumentException(
-                    "Unexpected major type $majorType at offset $offset"
-                )
             }
         }
 
-        /**
-         * Decode the argument (value/length/count) from a CBOR head byte.
-         * Returns (argument value, offset after the head).
-         */
-        private fun decodeArgument(data: ByteArray, offset: Int): Pair<ULong, Int> {
-            val initial = data[offset].toInt() and 0xFF
-            val additionalInfo = initial and 0x1F
-
-            return when {
-                additionalInfo <= 23 -> additionalInfo.toULong() to (offset + 1)
-                additionalInfo == 24 -> {
-                    (data[offset + 1].toInt() and 0xFF).toULong() to (offset + 2)
-                }
-                additionalInfo == 25 -> {
-                    val v = ((data[offset + 1].toInt() and 0xFF) shl 8) or
-                            (data[offset + 2].toInt() and 0xFF)
-                    v.toULong() to (offset + 3)
-                }
-                additionalInfo == 26 -> {
-                    val v = ((data[offset + 1].toLong() and 0xFF) shl 24) or
-                            ((data[offset + 2].toLong() and 0xFF) shl 16) or
-                            ((data[offset + 3].toLong() and 0xFF) shl 8) or
-                            (data[offset + 4].toLong() and 0xFF)
-                    v.toULong() to (offset + 5)
-                }
-                additionalInfo == 27 -> {
-                    val v = ((data[offset + 1].toLong() and 0xFF) shl 56) or
-                            ((data[offset + 2].toLong() and 0xFF) shl 48) or
-                            ((data[offset + 3].toLong() and 0xFF) shl 40) or
-                            ((data[offset + 4].toLong() and 0xFF) shl 32) or
-                            ((data[offset + 5].toLong() and 0xFF) shl 24) or
-                            ((data[offset + 6].toLong() and 0xFF) shl 16) or
-                            ((data[offset + 7].toLong() and 0xFF) shl 8) or
-                            (data[offset + 8].toLong() and 0xFF)
-                    v.toULong() to (offset + 9)
-                }
-                else -> throw IllegalArgumentException(
-                    "Unsupported additional info: $additionalInfo at offset $offset"
-                )
-            }
+        /** Refuses invalid UTF-8, which would otherwise come out as replacement characters. */
+        private fun decodeUtf8(data: ByteArray, start: Int, end: Int): String = try {
+            data.decodeToString(start, end, throwOnInvalidSequence = true)
+        } catch (e: CharacterCodingException) {
+            throw IllegalArgumentException("Invalid UTF-8 in the CBOR text at offset $start", e)
         }
 
         /** Encode a CBOR head (major type + argument) into the output list. */

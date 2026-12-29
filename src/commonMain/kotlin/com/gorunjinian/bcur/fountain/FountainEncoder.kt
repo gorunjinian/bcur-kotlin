@@ -24,6 +24,8 @@ class FountainEncoder(
     val fragments: List<ByteArray>
     val seqLen: Int
 
+    private val fragmentChooser: FragmentChooser
+
     var seqNum: Long = firstSeqNum
         private set
     var partIndexes: List<Int> = emptyList()
@@ -33,11 +35,12 @@ class FountainEncoder(
         fragmentLen = findNominalFragmentLength(messageLen, minFragmentLen, maxFragmentLen)
         fragments = partitionMessage(message, fragmentLen)
         seqLen = fragments.size
+        fragmentChooser = FragmentChooser(seqLen, checksum)
     }
 
     fun nextPart(): Part {
         seqNum += 1
-        partIndexes = FountainUtils.chooseFragments(seqNum, seqLen, checksum)
+        partIndexes = fragmentChooser.choose(seqNum)
         val mixed = mix(partIndexes)
         return Part(seqNum, seqLen, messageLen, checksum, mixed)
     }
@@ -134,6 +137,7 @@ class FountainEncoder(
         }
 
         companion object {
+            /** @throws IllegalArgumentException when [cborData] is not exactly one part with its numbers in range */
             fun fromCborBytes(cborData: ByteArray): Part {
                 var offset = 0
 
@@ -153,7 +157,14 @@ class FountainEncoder(
                 val (checksum, off5) = Cbor.decodeUnsignedInt(cborData, offset)
                 offset = off5
 
-                val (data, _) = Cbor.decodeByteString(cborData, offset)
+                val (data, end) = Cbor.decodeByteString(cborData, offset)
+                require(end == cborData.size) { "${cborData.size - end} bytes after the CBOR part" }
+
+                // The lengths are kept as Int, and the sequence number and checksum are 32 bits wide
+                require(seqLen <= Int.MAX_VALUE.toULong()) { "Fragment count out of range: $seqLen" }
+                require(messageLen <= Int.MAX_VALUE.toULong()) { "Message length out of range: $messageLen" }
+                require(seqNum <= UInt.MAX_VALUE.toULong()) { "Sequence number out of range: $seqNum" }
+                require(checksum <= UInt.MAX_VALUE.toULong()) { "Checksum out of range: $checksum" }
 
                 return Part(seqNum.toLong(), seqLen.toInt(), messageLen.toInt(), checksum.toLong(), data)
             }

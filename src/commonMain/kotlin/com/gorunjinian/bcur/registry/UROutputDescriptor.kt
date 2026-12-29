@@ -62,37 +62,18 @@ class UROutputDescriptor(
         const val NOTE_KEY = 4
 
         fun fromCbor(item: CborItem): UROutputDescriptor {
-            var source: String? = null
-            var keys: MutableList<RegistryItem>? = null
-            var name: String? = null
-            var note: String? = null
-
-            val map = item as CborItem.Map
-            for ((k, v) in map.entries) {
-                when ((k as CborItem.UInt).toInt()) {
-                    SOURCE_KEY -> source = (v as CborItem.Text).value
-                    KEYS_KEY -> {
-                        val keyArray = v as CborItem.Array
-                        keys = mutableListOf()
-                        for (keyItem in keyArray.items) {
-                            val tag = keyItem.tags.firstOrNull()
-                            when (tag) {
-                                RegistryType.HDKEY.tag!!.toULong() ->
-                                    keys.add(URHDKey.fromCbor(keyItem))
-                                RegistryType.ECKEY.tag!!.toULong() ->
-                                    keys.add(URECKey.fromCbor(keyItem))
-                                RegistryType.ADDRESS.tag!!.toULong() ->
-                                    keys.add(URAddress.fromCbor(keyItem))
-                                else -> throw IllegalArgumentException(
-                                    "All keys must be one of HDKey, ECKey or Address"
-                                )
-                            }
-                        }
-                    }
-                    NAME_KEY -> name = (v as CborItem.Text).value
-                    NOTE_KEY -> note = (v as CborItem.Text).value
+            val fields = item.toFields("output descriptor", NOTE_KEY, RegistryType.OUTPUT_DESCRIPTOR)
+            val source = fields[SOURCE_KEY]?.asText("output descriptor source")
+            val keys = fields[KEYS_KEY]?.asItems("output descriptor keys")?.map { keyItem ->
+                when (keyItem.tags.singleOrNull()) {
+                    RegistryType.HDKEY.tag!!.toULong() -> URHDKey.fromCbor(keyItem)
+                    RegistryType.ECKEY.tag!!.toULong() -> URECKey.fromCbor(keyItem)
+                    RegistryType.ADDRESS.tag!!.toULong() -> URAddress.fromCbor(keyItem)
+                    else -> throw IllegalArgumentException("All keys must be one of HDKey, ECKey or Address")
                 }
             }
+            val name = fields[NAME_KEY]?.asText("output descriptor name")
+            val note = fields[NOTE_KEY]?.asText("output descriptor note")
 
             requireNotNull(source) { "Source is null" }
             return UROutputDescriptor(source, keys, name, note)

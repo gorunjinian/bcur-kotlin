@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.gorunjinian"
-version = "1.1.0"
+version = "1.1.1"
 
 kotlin {
     android {
